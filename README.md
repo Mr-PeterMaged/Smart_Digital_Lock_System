@@ -1,1 +1,1 @@
-# Smart-Digital-Lock-System
+# Smart Digital Lock System
