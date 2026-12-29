@@ -1,1 +1,88 @@
 # Smart Digital Lock System
+
+An FPGA digital lock written in Verilog HDL. A finite state machine reads a 4-digit password, compares it with the stored one, and freezes the system after 3 wrong attempts to stop brute-force guessing.
+
+**Live website:** https://fpga-smart-lock.vercel.app
+
+Final project for Digital System Design (EET331), supervised by Dr. Noha Ramadan.
+
+## Features
+
+- 4-digit password stored in a 16-bit register (default `1234`)
+- Password can be changed while running, using `prog_mode`
+- 2-bit counter that tracks wrong attempts
+- Freeze state after 3 wrong attempts, released by a hardware timer
+- 7-segment display output: `OPEN` when unlocked, `Err` on a wrong password or while frozen, dashes otherwise
+
+## Files
+
+| File | Description |
+| --- | --- |
+| [`digital_lock_advanced.v`](digital_lock_advanced.v) | The lock design |
+| [`digital_lock_advanced_tb.v`](digital_lock_advanced_tb.v) | Testbench with 5 test cases |
+
+## How it works
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> READ_1: enter
+    READ_1 --> READ_2: enter
+    READ_2 --> READ_3: enter
+    READ_3 --> CHECK: enter
+    CHECK --> IDLE: correct (unlock = 1)
+    CHECK --> IDLE: wrong (error = 1)
+    CHECK --> FREEZE: 3rd wrong attempt
+    FREEZE --> IDLE: timer done
+    IDLE --> PROG_1: enter + prog_mode
+    PROG_1 --> PROG_2: enter
+    PROG_2 --> PROG_3: enter
+    PROG_3 --> SAVE_PASS: enter
+    SAVE_PASS --> IDLE
+```
+
+Each press of `enter` stores one digit from `digit_in`. The freeze timer lasts about 100 clock cycles, which suits simulation. On a real board, raise the `freeze_timer` limit to match the clock speed.
+
+## Ports
+
+| Port | Direction | Width | Description |
+| --- | --- | --- | --- |
+| `clk` | input | 1 | System clock |
+| `rst_n` | input | 1 | Asynchronous reset, active low |
+| `digit_in` | input | 4 | Digit from the keypad |
+| `enter` | input | 1 | Confirms the digit |
+| `prog_mode` | input | 1 | Starts a password change |
+| `unlock` | output | 1 | Opens the lock |
+| `error` | output | 1 | Wrong password |
+| `freeze_led` | output | 1 | System is frozen |
+| `seg` | output | 7 | 7-segment segments |
+| `an` | output | 4 | 7-segment digit select |
+
+## Run the simulation
+
+With ModelSim installed, run these in the project folder:
+
+```
+vlib work
+vlog digital_lock_advanced.v digital_lock_advanced_tb.v
+vsim digital_lock_advanced_tb
+```
+
+Then, in the ModelSim console:
+
+```
+add wave *
+run -all
+```
+
+The testbench checks:
+
+1. The default password `1234` unlocks
+2. A wrong password raises `error`
+3. The password changes to `9999`
+4. The new password unlocks
+5. Three wrong attempts turn on `freeze_led`
+
+## License
+
+[MIT](LICENSE)
