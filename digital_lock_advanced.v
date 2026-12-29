@@ -5,7 +5,6 @@
  * - Lecture D8 (Counters)
  * - Lecture D9 (Finite State Machines - FSM)
  */
-module digital_lock_advanced_tb;
 
 module digital_lock_advanced (
     input wire clk,                 // System Clock
