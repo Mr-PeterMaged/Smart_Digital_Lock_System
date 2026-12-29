@@ -12,6 +12,7 @@ Final project for Digital System Design (EET331), supervised by Dr. Noha Ramadan
 - Password can be changed while running, using `prog_mode`
 - 2-bit counter that tracks wrong attempts
 - Freeze state after 3 wrong attempts, released by a hardware timer
+- One digit per button press, however long `enter` is held
 - 7-segment display output: `OPEN` when unlocked, `Err` on a wrong password or while frozen, dashes otherwise
 
 ## Files
@@ -19,7 +20,8 @@ Final project for Digital System Design (EET331), supervised by Dr. Noha Ramadan
 | File | Description |
 | --- | --- |
 | [`digital_lock_advanced.v`](digital_lock_advanced.v) | The lock design |
-| [`digital_lock_advanced_tb.v`](digital_lock_advanced_tb.v) | Testbench with 5 test cases |
+| [`digital_lock_advanced_tb.v`](digital_lock_advanced_tb.v) | Self-checking testbench (7 test cases) |
+| [`run.do`](run.do) | ModelSim script: compile, simulate, show waveforms |
 
 ## How it works
 
@@ -30,10 +32,12 @@ stateDiagram-v2
     READ_1 --> READ_2: enter
     READ_2 --> READ_3: enter
     READ_3 --> CHECK: enter
-    CHECK --> IDLE: correct (unlock = 1)
-    CHECK --> IDLE: wrong (error = 1)
-    CHECK --> FREEZE: 3rd wrong attempt
-    FREEZE --> IDLE: timer done
+    CHECK --> UNLOCKED: correct
+    CHECK --> WRONG: wrong
+    UNLOCKED --> IDLE: after HOLD_CYCLES
+    WRONG --> IDLE: after HOLD_CYCLES
+    WRONG --> FREEZE: 3rd wrong attempt
+    FREEZE --> IDLE: after FREEZE_CYCLES
     IDLE --> PROG_1: enter + prog_mode
     PROG_1 --> PROG_2: enter
     PROG_2 --> PROG_3: enter
@@ -41,7 +45,9 @@ stateDiagram-v2
     SAVE_PASS --> IDLE
 ```
 
-Each press of `enter` stores one digit from `digit_in`. The freeze timer lasts about 100 clock cycles, which suits simulation. On a real board, raise the `freeze_timer` limit to match the clock speed.
+Each press of `enter` stores one digit from `digit_in`. `unlock` is high in `UNLOCKED`, `error` in `WRONG`, and `freeze_led` in `FREEZE`.
+
+Two parameters set the timing: `HOLD_CYCLES` (default 8) and `FREEZE_CYCLES` (default 100). These suit simulation. On a real board, raise them to match the clock speed, and add button debouncing and a slower display scan clock.
 
 ## Ports
 
@@ -60,28 +66,21 @@ Each press of `enter` stores one digit from `digit_in`. The freeze timer lasts a
 
 ## Run the simulation
 
-With ModelSim installed, run these in the project folder:
+With ModelSim installed, type this in the ModelSim console from the project folder:
 
 ```
-vlib work
-vlog digital_lock_advanced.v digital_lock_advanced_tb.v
-vsim digital_lock_advanced_tb
+do run.do
 ```
 
-Then, in the ModelSim console:
-
-```
-add wave *
-run -all
-```
-
-The testbench checks:
+The testbench prints PASS or FAIL for each check:
 
 1. The default password `1234` unlocks
 2. A wrong password raises `error`
 3. The password changes to `9999`
-4. The new password unlocks
-5. Three wrong attempts turn on `freeze_led`
+4. The new password unlocks and the old one is rejected
+5. Holding `enter` counts as one digit
+6. Three wrong attempts freeze the lock, and it recovers afterwards
+7. Reset restores `1234`
 
 ## License
 

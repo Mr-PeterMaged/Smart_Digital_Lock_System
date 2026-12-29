@@ -1,13 +1,16 @@
 `timescale 1ns / 1ps
 /*
  * Module: digital_lock_advanced_tb
- * Purpose: Verification of the Digital Lock System
- * Based on: 
+ * Purpose: Self-checking verification of the Digital Lock System
+ * Based on:
  * - Lecture D7 (Simulation & Testbenches)
  * - Lecture D9 (Verifying FSM Transitions)
  */
 
 module digital_lock_advanced_tb;
+
+    localparam HOLD_CYCLES   = 8;
+    localparam FREEZE_CYCLES = 100;
 
     // --- Signal Definitions (Lecture D7) ---
     // Inputs are defined as 'reg' because we drive them in 'initial' block
@@ -24,9 +27,13 @@ module digital_lock_advanced_tb;
     wire [6:0] seg;
     wire [3:0] an;
 
+    integer failures;
+
     // --- Unit Under Test (UUT) Instantiation ---
-    // Connecting testbench signals to the design ports
-    digital_lock_advanced uut (
+    digital_lock_advanced #(
+        .HOLD_CYCLES(HOLD_CYCLES),
+        .FREEZE_CYCLES(FREEZE_CYCLES)
+    ) uut (
         .clk(clk),
         .rst_n(rst_n),
         .digit_in(digit_in),
@@ -46,114 +53,144 @@ module digital_lock_advanced_tb;
         forever #5 clk = ~clk;
     end
 
-    // --- Simulation Monitor (Optional Debugging) ---
-    // Prints changes to the console (Transcript)
+    // --- Simulation Monitor ---
     initial begin
-        $monitor("Time=%0t | State inputs: In=%h Enter=%b | Outputs: Unlock=%b Error=%b Freeze=%b",
+        $monitor("Time=%0t | In=%h Enter=%b | Unlock=%b Error=%b Freeze=%b",
                  $time, digit_in, enter, unlock, error, freeze_led);
     end
 
     // --- Helper Task to Simulate Button Press ---
-    // Makes the test code cleaner and easier to read
     task press_button;
         input [3:0] digit;
         begin
-            @(negedge clk);          // Synchronize with clock edge
+            @(negedge clk); // Synchronize with clock edge
             digit_in = digit;
-            enter = 1;               // Press Button
+            enter = 1;      // Press Button
             @(negedge clk);
-            enter = 0;               // Release Button
-            repeat (2) @(posedge clk); // Wait for processing
+            enter = 0;      // Release Button
+            repeat(2) @(posedge clk); // Wait for processing
+        end
+    endtask
+
+    // Enter a 4-digit code, first digit = code[15:12]
+    task enter_code;
+        input [15:0] code;
+        begin
+            press_button(code[15:12]);
+            press_button(code[11:8]);
+            press_button(code[7:4]);
+            press_button(code[3:0]);
+            #1; // Let the outputs settle after the clock edge
+        end
+    endtask
+
+    // Compare the three status outputs with the expected values
+    task check;
+        input exp_unlock, exp_error, exp_freeze;
+        input [8*40:1] name;
+        begin
+            if ({unlock, error, freeze_led} === {exp_unlock, exp_error, exp_freeze})
+                $display("PASS: %0s", name);
+            else begin
+                failures = failures + 1;
+                $display("FAIL: %0s (unlock=%b error=%b freeze=%b)",
+                         name, unlock, error, freeze_led);
+            end
+        end
+    endtask
+
+    // Wait until "OPEn" / "Err" has finished
+    task wait_hold;
+        begin
+            repeat(HOLD_CYCLES + 2) @(posedge clk);
+            #1;
+        end
+    endtask
+
+    task reset_lock;
+        begin
+            rst_n = 0;
+            #20; rst_n = 1;
+            #20;
         end
     endtask
 
     // --- Main Stimulus Block (The Test Cases) ---
     initial begin
-        // 1. Initialization
-        clk = 0; rst_n = 0; digit_in = 0; enter = 0; prog_mode = 0;
+        failures = 0;
+        digit_in = 0; enter = 0; prog_mode = 0;
+        reset_lock;
 
-        // 2. Apply Reset (Lecture D7 - Reset timing)
-        #20; rst_n = 1; #20;
-
-        // -----------------------------------------------------------
-        // TEST CASE 1: Default Password Verification (1234)
-        // Checks normal FSM transition: IDLE -> READ -> CHECK -> UNLOCK
-        // -----------------------------------------------------------
         $display("\n--- TEST 1: Default Password (1234) ---");
+        enter_code(16'h1234);
+        check(1, 0, 0, "1234 unlocks");
+        wait_hold;
+        check(0, 0, 0, "lock closes again");
 
-        press_button(4'h1);
-        press_button(4'h2);
-        press_button(4'h3);
-        press_button(4'h4);
-
-        repeat (5) @(posedge clk); // Wait for FSM to react
-
-        // -----------------------------------------------------------
-        // TEST CASE 2: Wrong Password Detection (5678)
-        // Checks FSM transition: IDLE -> READ -> CHECK -> ERROR
-        // -----------------------------------------------------------
         $display("\n--- TEST 2: Wrong Password (5678) ---");
+        enter_code(16'h5678);
+        check(0, 1, 0, "5678 is rejected");
+        wait_hold;
 
-        press_button(4'h5);
-        press_button(4'h6);
-        press_button(4'h7);
-        press_button(4'h8);
+        $display("\n--- TEST 3: Change Password to 9999 ---");
+        prog_mode = 1;
+        enter_code(16'h9999);
+        prog_mode = 0;
+        check(0, 0, 0, "programming gives no output");
 
-        repeat (5) @(posedge clk);
+        $display("\n--- TEST 4: New Password ---");
+        enter_code(16'h9999);
+        check(1, 0, 0, "9999 unlocks");
+        wait_hold;
+        enter_code(16'h1234);
+        check(0, 1, 0, "old password is rejected");
+        wait_hold;
+        enter_code(16'h9999);       // Correct code clears the error counter
+        wait_hold;
 
-        // -----------------------------------------------------------
-        // TEST CASE 3: Change Password Sequence (Dynamic Feature)
-        // Checks transition to PROG states
-        // -----------------------------------------------------------
-        $display("\n--- TEST 3: Change Password Sequence ---");
-        prog_mode = 1; // Enable Programming Mode
-
+        $display("\n--- TEST 5: Holding the button counts once ---");
+        @(negedge clk);
+        digit_in = 4'h9; enter = 1;
+        repeat(10) @(negedge clk);  // Held for 10 cycles
+        enter = 0;
         press_button(4'h9);
         press_button(4'h9);
         press_button(4'h9);
-        press_button(4'h9);
+        #1;
+        check(1, 0, 0, "long press = one digit");
+        wait_hold;
 
-        prog_mode = 0; // Disable Programming Mode
-        repeat (5) @(posedge clk);
-        $display("Password change sequence completed.");
+        $display("\n--- TEST 6: Security Lockout (3 Wrong Tries) ---");
+        enter_code(16'h0000); wait_hold;
+        enter_code(16'h0000); wait_hold;
+        check(0, 0, 0, "no freeze after 2 wrong tries");
+        enter_code(16'h0000);
+        check(0, 1, 0, "3rd wrong try shows error");
+        wait_hold;
+        check(0, 0, 1, "then the lock freezes");
 
-        // -----------------------------------------------------------
-        // TEST CASE 4: Verify New Password (9999)
-        // Ensures the Register was updated correctly
-        // -----------------------------------------------------------
-        $display("\n--- TEST 4: Try New Password (9999) ---");
+        enter_code(16'h9999);
+        check(0, 0, 1, "keypad ignored while frozen");
 
-        press_button(4'h9);
-        press_button(4'h9);
-        press_button(4'h9);
-        press_button(4'h9);
+        repeat(FREEZE_CYCLES) @(posedge clk);
+        #1;
+        check(0, 0, 0, "freeze ends");
 
-        repeat (5) @(posedge clk);
+        enter_code(16'h0000);
+        wait_hold;
+        check(0, 0, 0, "tries counter restarted");
 
-        // -----------------------------------------------------------
-        // TEST CASE 5: Security Lockout (3 Wrong Tries)
-        // Verifies the Counter Logic and Freeze State
-        // -----------------------------------------------------------
-        $display("\n--- TEST 5: Security Lockout (3 Wrong Tries) ---");
+        $display("\n--- TEST 7: Reset restores 1234 ---");
+        reset_lock;
+        enter_code(16'h1234);
+        check(1, 0, 0, "1234 unlocks after reset");
+        wait_hold;
 
-        // Try 1 (Wrong)
-        press_button(4'h0); press_button(4'h0);
-        press_button(4'h0); press_button(4'h0);
-        repeat (2) @(posedge clk);
-
-        // Try 2 (Wrong)
-        press_button(4'h0); press_button(4'h0);
-        press_button(4'h0); press_button(4'h0);
-        repeat (2) @(posedge clk);
-
-        // Try 3 (Wrong) -> Should trigger FREEZE
-        press_button(4'h0); press_button(4'h0);
-        press_button(4'h0); press_button(4'h0);
-        repeat (10) @(posedge clk);
-
-        $display("Check Waveform for FREEZE LED assertion.");
+        if (failures == 0)
+            $display("\n=== ALL TESTS PASSED ===");
+        else
+            $display("\n=== %0d TEST(S) FAILED ===", failures);
 
         $stop; // Stop simulation
     end
-
 endmodule
